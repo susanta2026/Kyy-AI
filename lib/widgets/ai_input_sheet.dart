@@ -128,7 +128,7 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
               final newName = await showDialog<String>(
                 context: ctx,
                 builder: (dCtx) => AlertDialog(
-                  backgroundColor: t.cardColor,
+                  backgroundColor: Theme.of(context).colorScheme.surface,
                   title: Text('Edit Kategori', style: TextStyle(color: t.textPrimary)),
                   content: TextField(
                     controller: editCtrl,
@@ -175,7 +175,7 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
               child: Container(
                 padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
-                  color: t.cardColor,
+                  color: Theme.of(context).colorScheme.surface,
                   borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
                   border: Border.all(color: t.glassBorder.withOpacity(0.4)),
                 ),
