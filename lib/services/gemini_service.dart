@@ -25,6 +25,7 @@ class AiParsedTransaction {
 
 class GeminiService {
   static const String _envApiKey = String.fromEnvironment('GEMINI_API_KEY');
+  static const String _model = 'gemini-flash-latest';
 
   Future<String> _getApiKey() async {
     final prefs = await SharedPreferences.getInstance();
@@ -53,6 +54,10 @@ Aturan:
 Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"catatan":"Makan siang"}
 ''';
 
+  Uri _endpoint(String key) => Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent?key=$key',
+      );
+
   Future<AiParsedTransaction> parseText(
     String input,
     List<String> categories,
@@ -62,11 +67,8 @@ Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"
     if (key.isEmpty) {
       throw Exception('Gemini API Key belum diatur. Isi di menu Settings atau GitHub Secrets.');
     }
-    final url = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$key',
-    );
     final res = await http.post(
-      url,
+      _endpoint(key),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
         'contents': [
@@ -99,11 +101,8 @@ Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"
     }
     final localPath = await saveReceiptLocally(image);
     final b64 = base64Encode(await File(localPath).readAsBytes());
-    final url = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$key',
-    );
     final res = await http.post(
-      url,
+      _endpoint(key),
       headers: {'Content-Type': 'application/json'},
       body: jsonEncode({
         'contents': [
