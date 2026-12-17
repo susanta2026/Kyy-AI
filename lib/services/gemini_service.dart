@@ -100,7 +100,7 @@ Kamu asisten keuangan Kyy AI. Ekstrak 1 transaksi atau item anggaran dari input/
 
   Future<http.Response> _postWithFallback(
     String key,
-    List> parts,
+    List parts,
   ) async {
     final models = await _getOrderedModels();
     String lastError = 'Tidak ada respons dari Gemini.';
