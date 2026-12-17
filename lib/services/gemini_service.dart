@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:http/http.dart' as http;
@@ -25,12 +26,32 @@ class AiParsedTransaction {
 
 class GeminiService {
   static const String _envApiKey = String.fromEnvironment('GEMINI_API_KEY');
-  static const String _model = 'gemini-flash-latest';
+  static const String _cachedModelKey = 'gemini_last_working_model';
+  static const List<String> _defaultModels = [
+    'gemini-2.5-flash',
+    'gemini-flash-latest',
+    'gemini-2.0-flash',
+  ];
+  static const Duration _timeout = Duration(seconds: 20);
 
   Future<String> _getApiKey() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString('gemini_api_key')?.trim() ?? '';
     return saved.isNotEmpty ? saved : _envApiKey;
+  }
+
+  Future<List<String>> _getOrderedModels() async {
+    final prefs = await SharedPreferences.getInstance();
+    final cached = prefs.getString(_cachedModelKey);
+    if (cached != null && _defaultModels.contains(cached)) {
+      return [cached, ..._defaultModels.where((m) => m != cached)];
+    }
+    return _defaultModels;
+  }
+
+  Future<void> _saveWorkingModel(String model) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_cachedModelKey, model);
   }
 
   Future<String> saveReceiptLocally(File file) async {
@@ -44,19 +65,77 @@ class GeminiService {
   }
 
   String _prompt(List<String> categories, List<String> accounts) => '''
-Kamu adalah asisten keuangan Kyy AI. Balas HANYA dengan 1 objek JSON valid tanpa teks tambahan atau markdown.
-Aturan:
-- "tipe": "pengeluaran" atau "pemasukan"
+Kamu asisten keuangan Kyy AI. Ekstrak 1 transaksi atau item anggaran dari input/gambar.
+- "tipe": "pengeluaran", "pemasukan", atau "anggaran" (pilih "anggaran" jika berupa rencana/daftar budget).
 - "kategori": pilih paling cocok dari [${categories.join(', ')}]. Jika ragu pilih "Lainnya".
 - "akun": pilih dari [${accounts.join(', ')}]. Jika tidak disebut gunakan "Cash".
-- "nominal": angka bulat murni tanpa titik/koma/Rp (contoh: 20k = 20000, 1,5jt = 1500000, 35rb = 35000).
+- "nominal": angka bulat murni (contoh: 20k = 20000, 1,5jt = 1500000, 35rb = 35000). Jika struk belanja, wajib ambil TOTAL AKHIR setelah pajak/diskon.
 - "catatan": ringkasan singkat (nama toko / barang / deskripsi).
-Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"catatan":"Makan siang"}
 ''';
 
-  Uri _endpoint(String key) => Uri.parse(
-        'https://generativelanguage.googleapis.com/v1beta/models/$_model:generateContent?key=$key',
+  Map<String, dynamic> _buildGenerationConfig(String model) {
+    final config = <String, dynamic>{
+      'temperature': 0.1,
+      'responseMimeType': 'application/json',
+      'responseSchema': {
+        'type': 'OBJECT',
+        'properties': {
+          'tipe': {
+            'type': 'STRING',
+            'enum': ['pengeluaran', 'pemasukan', 'anggaran'],
+          },
+          'kategori': {'type': 'STRING'},
+          'akun': {'type': 'STRING'},
+          'nominal': {'type': 'NUMBER'},
+          'catatan': {'type': 'STRING'},
+        },
+        'required': ['tipe', 'kategori', 'akun', 'nominal', 'catatan'],
+      },
+    };
+    if (model.contains('2.5')) {
+      config['thinkingConfig'] = {'thinkingBudget': 256};
+    }
+    return config;
+  }
+
+  Future<http.Response> _postWithFallback(
+    String key,
+    List> parts,
+  ) async {
+    final models = await _getOrderedModels();
+    String lastError = 'Tidak ada respons dari Gemini.';
+
+    for (final model in models) {
+      final url = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key',
       );
+      try {
+        final res = await http
+            .post(
+              url,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                'contents': [
+                  {'parts': parts}
+                ],
+                'generationConfig': _buildGenerationConfig(model),
+              }),
+            )
+            .timeout(_timeout);
+
+        if (res.statusCode == 200) {
+          await _saveWorkingModel(model);
+          return res;
+        }
+        lastError = 'Model $model error (${res.statusCode})';
+      } on TimeoutException {
+        lastError = 'Model $model timeout (lebih dari 20 detik).';
+      } catch (e) {
+        lastError = 'Koneksi gagal: $e';
+      }
+    }
+    throw Exception(lastError);
+  }
 
   Future<AiParsedTransaction> parseText(
     String input,
@@ -67,26 +146,9 @@ Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"
     if (key.isEmpty) {
       throw Exception('Gemini API Key belum diatur. Isi di menu Settings atau GitHub Secrets.');
     }
-    final res = await http.post(
-      _endpoint(key),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'contents': [
-          {
-            'parts': [
-              {'text': '${_prompt(categories, accounts)}\nInput pengguna: "$input"'}
-            ]
-          }
-        ],
-        'generationConfig': {
-          'temperature': 0.1,
-          'responseMimeType': 'application/json',
-        },
-      }),
-    );
-    if (res.statusCode != 200) {
-      throw Exception('Gagal menghubungi Gemini (${res.statusCode}). Pastikan API key valid & ada koneksi internet.');
-    }
+    final res = await _postWithFallback(key, [
+      {'text': '${_prompt(categories, accounts)}\nInput: "$input"'}
+    ]);
     return _decode(res.body);
   }
 
@@ -101,31 +163,14 @@ Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"
     }
     final localPath = await saveReceiptLocally(image);
     final b64 = base64Encode(await File(localPath).readAsBytes());
-    final res = await http.post(
-      _endpoint(key),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({
-        'contents': [
-          {
-            'parts': [
-              {
-                'text': '${_prompt(categories, accounts)}\nBaca total harga akhir, nama toko/item, dan tentukan kategori yang paling sesuai dari foto struk ini.'
-              },
-              {
-                'inline_data': {'mime_type': 'image/jpeg', 'data': b64}
-              },
-            ]
-          }
-        ],
-        'generationConfig': {
-          'temperature': 0.1,
-          'responseMimeType': 'application/json',
-        },
-      }),
-    );
-    if (res.statusCode != 200) {
-      throw Exception('Gagal membaca foto struk (${res.statusCode}). Coba foto ulang yang lebih jelas.');
-    }
+    final res = await _postWithFallback(key, [
+      {
+        'text': '${_prompt(categories, accounts)}\nBaca total harga akhir, nama toko/item, dan kategori paling sesuai dari gambar ini.'
+      },
+      {
+        'inline_data': {'mime_type': 'image/jpeg', 'data': b64}
+      },
+    ]);
     return _decode(res.body, imagePath: localPath);
   }
 
@@ -152,7 +197,12 @@ Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"
     }
 
     final rawType = (map['tipe'] ?? 'pengeluaran').toString().toLowerCase();
-    final safeType = rawType.contains('masuk') ? 'pemasukan' : 'pengeluaran';
+    String safeType = 'pengeluaran';
+    if (rawType.contains('masuk')) {
+      safeType = 'pemasukan';
+    } else if (rawType.contains('anggar')) {
+      safeType = 'anggaran';
+    }
 
     return AiParsedTransaction(
       type: safeType,
