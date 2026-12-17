@@ -29,8 +29,8 @@ class GeminiService {
   static const String _cachedModelKey = 'gemini_last_working_model';
   static const List<String> _defaultModels = [
     'gemini-2.5-flash',
+    'gemini-2.5-flash-lite',
     'gemini-flash-latest',
-    'gemini-2.0-flash',
   ];
   static const Duration _timeout = Duration(seconds: 20);
 
@@ -103,14 +103,15 @@ Kamu asisten keuangan Kyy AI. Ekstrak 1 transaksi atau item anggaran dari input/
     List parts,
   ) async {
     final models = await _getOrderedModels();
-    String lastError = 'Tidak ada respons dari Gemini.';
+    final errors = <String>[];
 
     for (final model in models) {
       final url = Uri.parse(
         'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=$key',
       );
       try {
-        final res = await http
+        var config = _buildGenerationConfig(model);
+        var res = await http
             .post(
               url,
               headers: {'Content-Type': 'application/json'},
@@ -118,23 +119,39 @@ Kamu asisten keuangan Kyy AI. Ekstrak 1 transaksi atau item anggaran dari input/
                 'contents': [
                   {'parts': parts}
                 ],
-                'generationConfig': _buildGenerationConfig(model),
+                'generationConfig': config,
               }),
             )
             .timeout(_timeout);
+
+        if (res.statusCode == 400 && config.containsKey('thinkingConfig')) {
+          config.remove('thinkingConfig');
+          res = await http
+              .post(
+                url,
+                headers: {'Content-Type': 'application/json'},
+                body: jsonEncode({
+                  'contents': [
+                    {'parts': parts}
+                  ],
+                  'generationConfig': config,
+                }),
+              )
+              .timeout(_timeout);
+        }
 
         if (res.statusCode == 200) {
           await _saveWorkingModel(model);
           return res;
         }
-        lastError = 'Model $model error (${res.statusCode})';
+        errors.add('$model (${res.statusCode})');
       } on TimeoutException {
-        lastError = 'Model $model timeout (lebih dari 20 detik).';
+        errors.add('$model (timeout)');
       } catch (e) {
-        lastError = 'Koneksi gagal: $e';
+        errors.add('$model (gagal)');
       }
     }
-    throw Exception(lastError);
+    throw Exception('Semua model gagal: ${errors.join(' | ')}');
   }
 
   Future<AiParsedTransaction> parseText(
