@@ -63,7 +63,7 @@ Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"
       throw Exception('Gemini API Key belum diatur. Isi di menu Settings atau GitHub Secrets.');
     }
     final url = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$key',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$key',
     );
     final res = await http.post(
       url,
@@ -100,7 +100,7 @@ Contoh: {"tipe":"pengeluaran","kategori":"Makan","akun":"Cash","nominal":20000,"
     final localPath = await saveReceiptLocally(image);
     final b64 = base64Encode(await File(localPath).readAsBytes());
     final url = Uri.parse(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=$key',
+      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent?key=$key',
     );
     final res = await http.post(
       url,
