@@ -27,6 +27,8 @@ class AiInputSheetContent extends StatefulWidget {
 }
 
 class _AiInputSheetContentState extends State<AiInputSheetContent> {
+  static const String _autoCategory = 'Otomatis (AI)';
+
   final _textCtrl = TextEditingController();
   final _nominalCtrl = TextEditingController();
   final _noteCtrl = TextEditingController();
@@ -38,6 +40,7 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
   AiParsedTransaction? _preview;
 
   String _selType = 'pengeluaran';
+  String _preferredCategory = _autoCategory;
   late String _selCategory;
   late String _selAccount;
 
@@ -60,12 +63,19 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
     setState(() {
       _preview = res;
       _selType = res.type;
-      _selCategory = widget.categories.contains(res.category)
-          ? res.category
-          : (widget.categories.contains('Lainnya') ? 'Lainnya' : widget.categories.first);
+      if (_preferredCategory != _autoCategory &&
+          widget.categories.contains(_preferredCategory)) {
+        _selCategory = _preferredCategory;
+      } else {
+        _selCategory = widget.categories.contains(res.category)
+            ? res.category
+            : (widget.categories.contains('Lainnya')
+                ? 'Lainnya'
+                : (widget.categories.isNotEmpty ? widget.categories.first : 'Lainnya'));
+      }
       _selAccount = widget.accounts.contains(res.account)
           ? res.account
-          : widget.accounts.first;
+          : (widget.accounts.isNotEmpty ? widget.accounts.first : 'Cash');
       _nominalCtrl.text = res.amount.toStringAsFixed(0);
       _noteCtrl.text = res.note;
       _error = null;
@@ -100,7 +110,11 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
         _loading = true;
         _error = null;
       });
-      final res = await _gemini.parseReceipt(File(picked.path), widget.categories, widget.accounts);
+      final res = await _gemini.parseReceipt(
+        File(picked.path),
+        widget.categories,
+        widget.accounts,
+      );
       _applyPreview(res);
     } catch (e) {
       setState(() => _error = e.toString().replaceAll('Exception: ', ''));
@@ -131,6 +145,8 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
   @override
   Widget build(BuildContext context) {
     final t = widget.theme;
+    final preCategoryOptions = [_autoCategory, ...widget.categories];
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -194,6 +210,28 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
                       },
                     ))
                 .toList(),
+          ),
+          const SizedBox(height: 10),
+          GlassSelectorField(
+            theme: t,
+            glassEnabled: widget.glassEnabled,
+            label: 'Kategori Anggaran (Opsional)',
+            valueText: _preferredCategory,
+            icon: Icons.category_rounded,
+            onTap: () async {
+              final picked = await showLiquidGlassPicker<String>(
+                context: context,
+                theme: t,
+                glassEnabled: widget.glassEnabled,
+                title: 'Pilih Kategori Anggaran',
+                items: preCategoryOptions,
+                selectedValue: _preferredCategory,
+                labelBuilder: (v) => v,
+                iconBuilder: (v) =>
+                    v == _autoCategory ? t.aiIcon : Icons.label_outline_rounded,
+              );
+              if (picked != null) setState(() => _preferredCategory = picked);
+            },
           ),
           const SizedBox(height: 12),
           FilledButton.icon(
