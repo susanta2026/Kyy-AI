@@ -1,0 +1,57 @@
+name: Build Kyy AI APK
+
+on:
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.3'
+          channel: 'stable'
+
+      - name: Generate Android project scaffolding if missing
+        run: |
+          if [ ! -d "android" ]; then
+            flutter create --platforms=android --org com.zakky --project-name kyy_ai .
+          fi
+
+      - name: Patch AndroidManifest (App Label, Internet & Camera Permissions)
+        run: |
+          python3 - << 'EOF'
+          import re, pathlib
+          p = pathlib.Path("android/app/src/main/AndroidManifest.xml")
+          text = p.read_text(encoding="utf-8")
+          text = re.sub(r'android:label="[^"]*"', 'android:label="Kyy AI"', text, count=1)
+          perms = [
+              '    <uses-permission android:name="android.permission.INTERNET"/>',
+              '    <uses-permission android:name="android.permission.CAMERA"/>',
+          ]
+          missing = [perm for perm in perms if perm.strip() not in text]
+          if missing:
+              text = text.replace("<application", "\n".join(missing) + "\n    <application", 1)
+          p.write_text(text, encoding="utf-8")
+          print("Patched AndroidManifest.xml successfully")
+          EOF
+
+      - run: flutter pub get
+
+      - name: Build Release APK
+        run: flutter build apk --release --dart-define=GEMINI_API_KEY=${{ secrets.GEMINI_API_KEY }}
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Kyy-AI-v3-release
+          path: build/app/outputs/flutter-apk/app-release.apk
