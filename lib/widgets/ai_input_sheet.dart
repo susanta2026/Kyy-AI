@@ -59,6 +59,18 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
     super.dispose();
   }
 
+  String _typeLabel(String v) {
+    if (v == 'pemasukan') return 'Pemasukan';
+    if (v == 'anggaran') return 'Anggaran';
+    return 'Pengeluaran';
+  }
+
+  IconData _typeIcon(String v) {
+    if (v == 'pemasukan') return Icons.arrow_downward_rounded;
+    if (v == 'anggaran') return Icons.pie_chart_rounded;
+    return Icons.arrow_upward_rounded;
+  }
+
   void _applyPreview(AiParsedTransaction res) {
     setState(() {
       _preview = res;
@@ -292,18 +304,18 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
             theme: t,
             glassEnabled: widget.glassEnabled,
             label: 'Tipe Transaksi',
-            valueText: _selType == 'pemasukan' ? 'Pemasukan' : 'Pengeluaran',
-            icon: _selType == 'pemasukan' ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+            valueText: _typeLabel(_selType),
+            icon: _typeIcon(_selType),
             onTap: () async {
               final picked = await showLiquidGlassPicker<String>(
                 context: context,
                 theme: t,
                 glassEnabled: widget.glassEnabled,
                 title: 'Pilih Tipe',
-                items: const ['pengeluaran', 'pemasukan'],
+                items: const ['pengeluaran', 'pemasukan', 'anggaran'],
                 selectedValue: _selType,
-                labelBuilder: (v) => v == 'pemasukan' ? 'Pemasukan' : 'Pengeluaran',
-                iconBuilder: (v) => v == 'pemasukan' ? Icons.arrow_downward_rounded : Icons.arrow_upward_rounded,
+                labelBuilder: _typeLabel,
+                iconBuilder: _typeIcon,
               );
               if (picked != null) setState(() => _selType = picked);
             },
