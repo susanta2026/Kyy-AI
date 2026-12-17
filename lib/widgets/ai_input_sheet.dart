@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/gemini_service.dart';
 import '../themes/app_theme.dart';
 import '../utils/currency_format.dart';
@@ -28,6 +29,7 @@ class AiInputSheetContent extends StatefulWidget {
 
 class _AiInputSheetContentState extends State<AiInputSheetContent> {
   static const String _autoCategory = 'Otomatis (AI)';
+  static const String _prefsKeyCategories = 'kyy_custom_categories_v1';
 
   final _textCtrl = TextEditingController();
   final _nominalCtrl = TextEditingController();
@@ -39,6 +41,7 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
   String? _error;
   AiParsedTransaction? _preview;
 
+  List<String> _categories = [];
   String _selType = 'pengeluaran';
   String _preferredCategory = _autoCategory;
   late String _selCategory;
@@ -47,8 +50,32 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
   @override
   void initState() {
     super.initState();
-    _selCategory = widget.categories.isNotEmpty ? widget.categories.first : 'Lainnya';
+    _categories = List<String>.from(widget.categories);
+    if (_categories.isEmpty) _categories = ['Makan', 'Transport', 'Belanja', 'Lainnya'];
+    _selCategory = _categories.first;
     _selAccount = widget.accounts.isNotEmpty ? widget.accounts.first : 'Cash';
+    _loadSavedCategories();
+  }
+
+  Future<void> _loadSavedCategories() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList(_prefsKeyCategories);
+    if (saved != null && saved.isNotEmpty && mounted) {
+      setState(() {
+        _categories = saved;
+        if (!_categories.contains(_selCategory)) {
+          _selCategory = _categories.first;
+        }
+        if (_preferredCategory != _autoCategory && !_categories.contains(_preferredCategory)) {
+          _preferredCategory = _autoCategory;
+        }
+      });
+    }
+  }
+
+  Future<void> _saveCategories() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(_prefsKeyCategories, _categories);
   }
 
   @override
@@ -71,19 +98,180 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
     return Icons.arrow_upward_rounded;
   }
 
+  Future<void> _openManageCategories() async {
+    final t = widget.theme;
+    final addCtrl = TextEditingController();
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            Future<void> addCategory() async {
+              final name = addCtrl.text.trim();
+              if (name.isEmpty) return;
+              if (_categories.any((c) => c.toLowerCase() == name.toLowerCase())) {
+                addCtrl.clear();
+                return;
+              }
+              setState(() => _categories.add(name));
+              setModalState(() {});
+              addCtrl.clear();
+              await _saveCategories();
+            }
+
+            Future<void> editCategory(int index) async {
+              final oldName = _categories[index];
+              final editCtrl = TextEditingController(text: oldName);
+              final newName = await showDialog<String>(
+                context: ctx,
+                builder: (dCtx) => AlertDialog(
+                  backgroundColor: t.cardColor,
+                  title: Text('Edit Kategori', style: TextStyle(color: t.textPrimary)),
+                  content: TextField(
+                    controller: editCtrl,
+                    autofocus: true,
+                    style: TextStyle(color: t.textPrimary),
+                    decoration: const InputDecoration(hintText: 'Nama kategori baru'),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(dCtx),
+                      child: const Text('Batal'),
+                    ),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(dCtx, editCtrl.text.trim()),
+                      child: const Text('Simpan'),
+                    ),
+                  ],
+                ),
+              );
+              if (newName == null || newName.isEmpty || newName == oldName) return;
+              setState(() {
+                _categories[index] = newName;
+                if (_selCategory == oldName) _selCategory = newName;
+                if (_preferredCategory == oldName) _preferredCategory = newName;
+              });
+              setModalState(() {});
+              await _saveCategories();
+            }
+
+            Future<void> deleteCategory(int index) async {
+              if (_categories.length <= 1) return;
+              final removed = _categories[index];
+              setState(() {
+                _categories.removeAt(index);
+                if (_selCategory == removed) _selCategory = _categories.first;
+                if (_preferredCategory == removed) _preferredCategory = _autoCategory;
+              });
+              setModalState(() {});
+              await _saveCategories();
+            }
+
+            return Padding(
+              padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
+              child: Container(
+                padding: const EdgeInsets.all(18),
+                decoration: BoxDecoration(
+                  color: t.cardColor,
+                  borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+                  border: Border.all(color: t.glassBorder.withOpacity(0.4)),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Kelola Kategori',
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.bold,
+                        color: t.textPrimary,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: addCtrl,
+                            style: TextStyle(color: t.textPrimary),
+                            decoration: const InputDecoration(
+                              hintText: 'Tambah kategori baru...',
+                              isDense: true,
+                            ),
+                            onSubmitted: (_) => addCategory(),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton(
+                          onPressed: addCategory,
+                          child: const Text('Tambah'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 280),
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: _categories.length,
+                        separatorBuilder: (_, __) => Divider(
+                          height: 1,
+                          color: t.glassBorder.withOpacity(0.25),
+                        ),
+                        itemBuilder: (_, i) {
+                          final cat = _categories[i];
+                          return ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: Icon(Icons.label_outline_rounded, color: t.primary),
+                            title: Text(cat, style: TextStyle(color: t.textPrimary)),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  icon: Icon(Icons.edit_rounded, size: 19, color: t.textSecondary),
+                                  onPressed: () => editCategory(i),
+                                ),
+                                IconButton(
+                                  icon: Icon(
+                                    Icons.delete_outline_rounded,
+                                    size: 20,
+                                    color: _categories.length > 1
+                                        ? t.expenseColor
+                                        : t.textSecondary.withOpacity(0.35),
+                                  ),
+                                  onPressed: _categories.length > 1 ? () => deleteCategory(i) : null,
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   void _applyPreview(AiParsedTransaction res) {
     setState(() {
       _preview = res;
       _selType = res.type;
-      if (_preferredCategory != _autoCategory &&
-          widget.categories.contains(_preferredCategory)) {
+      if (_preferredCategory != _autoCategory && _categories.contains(_preferredCategory)) {
         _selCategory = _preferredCategory;
       } else {
-        _selCategory = widget.categories.contains(res.category)
+        _selCategory = _categories.contains(res.category)
             ? res.category
-            : (widget.categories.contains('Lainnya')
-                ? 'Lainnya'
-                : (widget.categories.isNotEmpty ? widget.categories.first : 'Lainnya'));
+            : (_categories.contains('Lainnya') ? 'Lainnya' : _categories.first);
       }
       _selAccount = widget.accounts.contains(res.account)
           ? res.account
@@ -105,7 +293,7 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
       _error = null;
     });
     try {
-      final res = await _gemini.parseText(text, widget.categories, widget.accounts);
+      final res = await _gemini.parseText(text, _categories, widget.accounts);
       _applyPreview(res);
     } catch (e) {
       setState(() => _error = e.toString().replaceAll('Exception: ', ''));
@@ -116,7 +304,12 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
 
   Future<void> _pickReceipt(ImageSource source) async {
     try {
-      final picked = await _picker.pickImage(source: source, imageQuality: 60);
+      final picked = await _picker.pickImage(
+        source: source,
+        imageQuality: 60,
+        maxWidth: 1024,
+        maxHeight: 1024,
+      );
       if (picked == null) return;
       setState(() {
         _loading = true;
@@ -124,7 +317,7 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
       });
       final res = await _gemini.parseReceipt(
         File(picked.path),
-        widget.categories,
+        _categories,
         widget.accounts,
       );
       _applyPreview(res);
@@ -157,7 +350,7 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
   @override
   Widget build(BuildContext context) {
     final t = widget.theme;
-    final preCategoryOptions = [_autoCategory, ...widget.categories];
+    final preCategoryOptions = [_autoCategory, ..._categories];
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -224,26 +417,38 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
                 .toList(),
           ),
           const SizedBox(height: 10),
-          GlassSelectorField(
-            theme: t,
-            glassEnabled: widget.glassEnabled,
-            label: 'Kategori Anggaran (Opsional)',
-            valueText: _preferredCategory,
-            icon: Icons.category_rounded,
-            onTap: () async {
-              final picked = await showLiquidGlassPicker<String>(
-                context: context,
-                theme: t,
-                glassEnabled: widget.glassEnabled,
-                title: 'Pilih Kategori Anggaran',
-                items: preCategoryOptions,
-                selectedValue: _preferredCategory,
-                labelBuilder: (v) => v,
-                iconBuilder: (v) =>
-                    v == _autoCategory ? t.aiIcon : Icons.label_outline_rounded,
-              );
-              if (picked != null) setState(() => _preferredCategory = picked);
-            },
+          Row(
+            children: [
+              Expanded(
+                child: GlassSelectorField(
+                  theme: t,
+                  glassEnabled: widget.glassEnabled,
+                  label: 'Kategori Anggaran (Opsional)',
+                  valueText: _preferredCategory,
+                  icon: Icons.category_rounded,
+                  onTap: () async {
+                    final picked = await showLiquidGlassPicker<String>(
+                      context: context,
+                      theme: t,
+                      glassEnabled: widget.glassEnabled,
+                      title: 'Pilih Kategori Anggaran',
+                      items: preCategoryOptions,
+                      selectedValue: _preferredCategory,
+                      labelBuilder: (v) => v,
+                      iconBuilder: (v) =>
+                          v == _autoCategory ? t.aiIcon : Icons.label_outline_rounded,
+                    );
+                    if (picked != null) setState(() => _preferredCategory = picked);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: 'Kelola Kategori',
+                icon: const Icon(Icons.edit_note_rounded),
+                onPressed: _openManageCategories,
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           FilledButton.icon(
@@ -321,25 +526,37 @@ class _AiInputSheetContentState extends State<AiInputSheetContent> {
             },
           ),
           const SizedBox(height: 8),
-          GlassSelectorField(
-            theme: t,
-            glassEnabled: widget.glassEnabled,
-            label: 'Kategori (terhubung ke Anggaran)',
-            valueText: _selCategory,
-            icon: Icons.category_rounded,
-            onTap: () async {
-              final picked = await showLiquidGlassPicker<String>(
-                context: context,
-                theme: t,
-                glassEnabled: widget.glassEnabled,
-                title: 'Pilih Kategori',
-                items: widget.categories,
-                selectedValue: _selCategory,
-                labelBuilder: (v) => v,
-                iconBuilder: (_) => Icons.label_outline_rounded,
-              );
-              if (picked != null) setState(() => _selCategory = picked);
-            },
+          Row(
+            children: [
+              Expanded(
+                child: GlassSelectorField(
+                  theme: t,
+                  glassEnabled: widget.glassEnabled,
+                  label: 'Kategori (terhubung ke Anggaran)',
+                  valueText: _selCategory,
+                  icon: Icons.category_rounded,
+                  onTap: () async {
+                    final picked = await showLiquidGlassPicker<String>(
+                      context: context,
+                      theme: t,
+                      glassEnabled: widget.glassEnabled,
+                      title: 'Pilih Kategori',
+                      items: _categories,
+                      selectedValue: _selCategory,
+                      labelBuilder: (v) => v,
+                      iconBuilder: (_) => Icons.label_outline_rounded,
+                    );
+                    if (picked != null) setState(() => _selCategory = picked);
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filledTonal(
+                tooltip: 'Kelola Kategori',
+                icon: const Icon(Icons.edit_note_rounded),
+                onPressed: _openManageCategories,
+              ),
+            ],
           ),
           const SizedBox(height: 8),
           GlassSelectorField(
