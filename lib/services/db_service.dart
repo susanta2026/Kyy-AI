@@ -306,7 +306,7 @@ class DbService {
     );
   }
 
-  Future<List>> getAccounts() async {
+Future<List>> getAccounts() async {
     final db = await database;
     return db.query('accounts', orderBy: 'id ASC');
   }
