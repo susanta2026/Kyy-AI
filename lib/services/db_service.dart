@@ -78,6 +78,26 @@ class DbService {
   }) async {
     final db = await database;
     await db.transaction((txn) async {
+      // Jika tipe "anggaran", langsung masukkan/update batas anggaran kategori
+      if (type == 'anggaran') {
+        final bRows = await txn.query('budgets', where: 'category = ?', whereArgs: [category]);
+        if (bRows.isNotEmpty) {
+          await txn.update(
+            'budgets',
+            {'limit_amount': amount},
+            where: 'category = ?',
+            whereArgs: [category],
+          );
+        } else {
+          await txn.insert('budgets', {
+            'category': category,
+            'limit_amount': amount,
+            'spent_amount': 0.0,
+          });
+        }
+        return;
+      }
+
       await txn.insert('transactions', {
         'type': type,
         'category': category,
@@ -199,10 +219,12 @@ class DbService {
   }
 
   Future<void> addBudgetCategory(String category, double limitAmount) async {
+    final clean = category.trim();
+    if (clean.isEmpty) return;
     final db = await database;
     await db.insert(
       'budgets',
-      {'category': category.trim(), 'limit_amount': limitAmount, 'spent_amount': 0.0},
+      {'category': clean, 'limit_amount': limitAmount, 'spent_amount': 0.0},
       conflictAlgorithm: ConflictAlgorithm.ignore,
     );
   }
@@ -210,6 +232,64 @@ class DbService {
   Future<void> updateBudgetLimit(String category, double newLimit) async {
     final db = await database;
     await db.update('budgets', {'limit_amount': newLimit}, where: 'category = ?', whereArgs: [category]);
+  }
+
+  /// Ubah nama kategori anggaran sekaligus sinkronkan ke riwayat transaksi
+  Future<void> updateBudgetCategory({
+    required String oldCategory,
+    required String newCategory,
+    double? newLimit,
+  }) async {
+    final cleanNew = newCategory.trim();
+    if (cleanNew.isEmpty) return;
+    final db = await database;
+
+    await db.transaction((txn) async {
+      final existing = await txn.query(
+        'budgets',
+        where: 'category = ?',
+        whereArgs: [oldCategory],
+      );
+      if (existing.isEmpty) return;
+
+      final currentLimit = (existing.first['limit_amount'] as num).toDouble();
+      final finalLimit = newLimit ?? currentLimit;
+
+      if (cleanNew != oldCategory) {
+        final conflict = await txn.query(
+          'budgets',
+          where: 'category = ?',
+          whereArgs: [cleanNew],
+        );
+        if (conflict.isNotEmpty) return;
+
+        await txn.update(
+          'budgets',
+          {'category': cleanNew, 'limit_amount': finalLimit},
+          where: 'category = ?',
+          whereArgs: [oldCategory],
+        );
+        await txn.update(
+          'transactions',
+          {'category': cleanNew},
+          where: 'category = ?',
+          whereArgs: [oldCategory],
+        );
+      } else if (newLimit != null) {
+        await txn.update(
+          'budgets',
+          {'limit_amount': finalLimit},
+          where: 'category = ?',
+          whereArgs: [oldCategory],
+        );
+      }
+    });
+  }
+
+  /// Hapus kategori anggaran
+  Future<void> deleteBudgetCategory(String category) async {
+    final db = await database;
+    await db.delete('budgets', where: 'category = ?', whereArgs: [category]);
   }
 
   Future<void> resetAllBudgetSpent() async {
@@ -226,17 +306,17 @@ class DbService {
     );
   }
 
-  Future<List<Map<String, dynamic>>> getAccounts() async {
+  Future<List>> getAccounts() async {
     final db = await database;
     return db.query('accounts', orderBy: 'id ASC');
   }
 
-  Future<List<Map<String, dynamic>>> getBudgets() async {
+  Future<List>> getBudgets() async {
     final db = await database;
     return db.query('budgets', orderBy: 'id ASC');
   }
 
-  Future<List<Map<String, dynamic>>> getTransactions() async {
+  Future<List>> getTransactions() async {
     final db = await database;
     return db.query('transactions', orderBy: 'id DESC');
   }
