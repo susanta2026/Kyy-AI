@@ -321,7 +321,7 @@ const List<KyyTheme> kKyyThemes = [
     historyIcon: Icons.view_timeline_rounded,
     budgetIcon: Icons.bubble_chart_rounded,
     settingsIcon: Icons.palette_rounded,
-    aiIcon: Icons.magic_button_rounded,
+    aiIcon: Icons.auto_fix_high_rounded,
     floatingIcon: Icons.interests_outlined,
     floatingIconAlt: Icons.auto_awesome_outlined,
     wallpaperType: KyyWallpaperType.fullcolor,
